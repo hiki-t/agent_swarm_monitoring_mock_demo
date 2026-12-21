@@ -15,6 +15,8 @@ Monitors that read each agent's reasoning need to know in advance what to look f
 - A side panel summarising each hotspot: keywords, how many agents, and whether it is growing or cooling
 - A replay box that accepts run logs in JSONL
 
+![an image demo](swarm_mock_monitor.png)
+
 ## Limitations
 
 - The agents here are simulated and answer a simple quiz question, not cyber tasks. It shows the idea, not real incident data.
