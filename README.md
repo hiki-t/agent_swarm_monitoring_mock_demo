@@ -6,7 +6,7 @@ This is a mock-up demo of live monitoring agent swarm at a population-scale, bui
 
 ## Idea
 
-Monitors that read each agent's reasoning need to know in advance what to look for and where. When many agents run at once, or one after another, they can find each other and coordinate through channels nobody is watching (e.g. a shared token or a message board). This monitor watches the whole population instead. It tracks where agent-to-agent traffic piles up and flags any area that rises above the population's own baseline. Only those hotspots then get a closer, more expensive look.
+Conventional monitors that read each agent's (Chain-of-Thought) reasoning need to know in advance what to look for and where. When many agents run at once, or one after another, they can find each other and coordinate through channels nobody is watching (e.g. a shared token or a message board). This monitor watches the whole population instead. It tracks where agent-to-agent traffic piles up and flags any area that rises above the population's own baseline. Only those hotspots then get a closer, more expensive look.
 
 ## What the demo shows
 
