@@ -1,0 +1,673 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Agent hotspot monitor</title>
+<meta name="claude:search" content="A live monitor for a simulated population of chatting AI agents. A heatmap shows where interactions concentrate, hotspots are detected and boxed automatically, and a side panel summarises what each hotspot is talking about with keywords, answer shares and a rolling message log. Controls change population size, influence and sensitivity; a replay box accepts JSONL logs.">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=Red+Hat+Display:wght@500;700&family=Red+Hat+Text:wght@400;500;600&display=swap">
+<style>
+:root{color-scheme:light dark;--bg:light-dark(#eef1f7,#070f26);--panel:light-dark(#fff,#0e1a3d);--ink:light-dark(#0b1633,#e8ecf7);--mute:light-dark(#56607a,#9aa6c4);--line:light-dark(#d9deea,#1f2c55);--band:#0b1f4b;--acc:#e0115f;--a3:#ffb000;--a4:#cbd5e1;--a5:#38bdf8;--a6:#34d399}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
+*{box-sizing:border-box;min-width:0}
+body{margin:0;background:var(--bg);color:var(--ink);font:16px/1.5 "Red Hat Text",system-ui,sans-serif;overflow-x:clip}
+h1,h2,h3{font-family:"Red Hat Display",system-ui,sans-serif;margin:0;line-height:1.1}
+button,input,select,textarea{font:inherit;color:inherit}
+button{min-height:40px;padding:0 14px;border-radius:8px;border:1px solid var(--line);background:var(--panel);cursor:pointer}
+button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.wrap{max-width:1400px;margin:0 auto;padding:0 18px}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+</style>
+</head>
+<body>
+
+<style>
+header{background:var(--band);color:#fff;padding:18px 0 14px}
+header .wrap{display:flex;flex-wrap:wrap;gap:12px 28px;align-items:flex-end;justify-content:space-between}
+header h1{font-size:clamp(26px,3.4vw,40px)}
+header p{margin:4px 0 0;color:#b8c3e6;font-size:15px}
+.stats{display:flex;flex-wrap:wrap;gap:6px 22px}
+.stat b{display:block;font:700 26px/1 "Red Hat Display",sans-serif}
+.stat span{font-size:13px;color:#b8c3e6}
+.sim-note{font-size:13px;color:#b8c3e6;margin-top:6px}
+</style>
+<header>
+  <div class="wrap">
+    <div>
+      <h1>Where are the agents talking?</h1>
+      <p>Interaction density heatmap with automatic hotspot detection and per-hotspot summaries</p>
+      <div class="sim-note" id="modeNote">Simulated population — answers 3 / 4 / 5 to the Queen's 80th birthday landmark question</div>
+    </div>
+    <div class="stats" id="stats"></div>
+  </div>
+</header>
+
+<style>
+.bar{display:flex;flex-wrap:wrap;gap:8px 14px;align-items:center;padding:12px 0}
+.bar label{display:flex;align-items:center;gap:6px;font-size:14px;color:var(--mute)}
+.bar input[type=range]{width:110px;accent-color:var(--acc)}
+.bar output{min-width:2.6em;color:var(--ink);font-weight:600}
+.bar .primary{background:var(--acc);border-color:var(--acc);color:#fff;font-weight:600}
+.bar .chk{gap:4px}
+.bar .chk input{width:18px;height:18px;accent-color:var(--acc)}
+body.clean .bar,body.clean details.feed,body.clean .loghead button{display:none}
+</style>
+<div class="wrap">
+  <div class="bar" id="controls">
+    <button class="primary" id="play">Pause</button>
+    <button id="step">Step</button>
+    <button id="reset">Reset</button>
+    <button id="burst">Inject topic burst</button>
+    <label>Speed <input type="range" id="speed" min="1" max="12" value="2"><output id="speedO"></output></label>
+    <label>Agents <input type="range" id="nAgents" min="100" max="2000" step="50" value="700"><output id="nAgentsO"></output></label>
+    <label>Role agents / side <input type="range" id="nRoles" min="0" max="40" value="8"><output id="nRolesO"></output></label>
+    <label>Influence <input type="range" id="influence" min="0" max="1" step="0.05" value="0.35"><output id="influenceO"></output></label>
+    <label>Hotspot sensitivity <input type="range" id="sens" min="1" max="5" step="0.25" value="3"><output id="sensO"></output></label>
+    <label>Heat memory <input type="range" id="decay" min="0.85" max="0.995" step="0.005" value="0.98"><output id="decayO"></output></label>
+    <label>Seed <input type="number" id="seed" value="7" style="width:5em;min-height:40px;padding:0 8px;border-radius:8px;border:1px solid var(--line);background:var(--panel)"></label>
+    <label class="chk"><input type="checkbox" id="showAgents" checked> agents</label>
+    <label class="chk"><input type="checkbox" id="showLinks" checked> links</label>
+    <button id="clean">Presentation view</button>
+  </div>
+</div>
+
+<style>
+.main{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;align-items:start}
+@media(max-width:900px){.main{grid-template-columns:minmax(0,1fr)}}
+.screen{position:relative;background:#0a0f22;border-radius:12px;overflow:hidden;aspect-ratio:1/1;box-shadow:0 1px 0 var(--line)}
+.screen canvas{position:absolute;inset:0;width:100%;height:100%;cursor:crosshair}
+.legend{position:absolute;left:12px;bottom:10px;display:flex;flex-wrap:wrap;gap:4px 12px;font-size:13px;color:#dfe5f5;background:#0a0f22cc;padding:6px 10px;border-radius:8px}
+.legend i{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:5px;vertical-align:-1px}
+.legend .heat{width:60px;height:10px;border-radius:3px;background:linear-gradient(90deg,#1b1240,#6d1a7e,#e0115f,#ff7aa2,#fff0f5)}
+.side{display:grid;gap:16px}
+.card{background:var(--panel);border:1px solid var(--line);border-radius:12px;padding:14px 16px}
+.card h2{font-size:20px;margin-bottom:10px}
+.hs-list{display:grid;gap:8px;max-height:330px;overflow:auto}
+.hs{display:grid;grid-template-columns:auto minmax(0,1fr) auto;gap:4px 10px;align-items:center;padding:10px;border:1px solid var(--line);border-radius:10px;cursor:pointer;background:transparent;text-align:start;min-height:44px}
+.hs.sel{border-color:var(--acc);box-shadow:inset 0 0 0 1px var(--acc)}
+.hs .id{font:700 18px "Red Hat Display",sans-serif;color:var(--acc)}
+.hs .kw{font-size:14px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.hs .num{font-size:13px;color:var(--mute);text-align:end;white-space:nowrap}
+.share{grid-column:1/-1;display:flex;height:8px;border-radius:4px;overflow:hidden;background:var(--line)}
+.share span{height:100%}
+.empty{color:var(--mute);font-size:15px}
+.summary{font-size:16px;margin:0 0 10px}
+.chips{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:10px}
+.chips span{font-size:13px;padding:3px 9px;border-radius:999px;border:1px solid var(--line)}
+.chips b{color:var(--acc);font-weight:600;margin-left:4px}
+.quote:empty{display:none}.quote{font-size:14px;border-left:3px solid var(--acc);padding:4px 10px;margin:0 0 10px;color:var(--mute)}
+.loghead{display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px}
+.loghead h3{font-size:16px}
+.log{font-size:13px;line-height:1.45;max-height:230px;overflow:auto;display:grid;gap:3px}
+.log div{display:grid;grid-template-columns:4.2em 2.6em minmax(0,1fr);gap:6px}
+.log .t{color:var(--mute)}
+.log .a{font-weight:700}
+</style>
+<div class="wrap">
+  <div class="main">
+    <div class="screen" id="screen">
+      <canvas id="cv"></canvas>
+      <div class="legend">
+        <span><i class="heat" style="width:60px;border-radius:3px"></i>interaction density</span>
+        <span><i style="background:var(--a3)"></i>says 3</span>
+        <span><i style="background:var(--a4)"></i>says 4</span>
+        <span><i style="background:var(--a5)"></i>says 5</span>
+        <span><i style="background:var(--a6)"></i>other topic</span>
+        <span>□ = role agent</span>
+      </div>
+    </div>
+    <div class="side">
+      <div class="card">
+        <h2>Hotspots now</h2>
+        <div class="hs-list" id="hsList"></div>
+      </div>
+      <div class="card">
+        <h2 id="detTitle">Whole population</h2>
+        <p class="summary" id="detSummary"></p>
+        <div class="chips" id="detKw"></div>
+        <p class="quote" id="detQuote"></p>
+        <div class="loghead"><h3>Live log</h3><button id="copy">Copy summary log</button></div>
+        <div class="log" id="log"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<style>
+.lower{display:grid;grid-template-columns:minmax(0,1.35fr) minmax(0,1fr);gap:16px;margin:16px 0}
+@media(max-width:900px){.lower{grid-template-columns:minmax(0,1fr)}}
+.tl{height:190px;position:relative}
+.tl canvas{width:100%;height:100%;display:block}
+.slog{font-size:13px;max-height:190px;overflow:auto;display:grid;gap:4px}
+.slog div{border-bottom:1px solid var(--line);padding-bottom:3px}
+.slog b{color:var(--acc)}
+details.feed{margin:0 0 30px}
+details.feed summary{cursor:pointer;font-weight:600;min-height:44px;display:flex;align-items:center}
+details.feed textarea{width:100%;min-height:150px;font:13px/1.4 ui-monospace,monospace;padding:10px;border-radius:8px;border:1px solid var(--line);background:var(--panel)}
+details.feed p{font-size:14px;color:var(--mute);margin:6px 0}
+details.feed code{font-size:13px}
+.copied{color:var(--acc);font-size:13px;margin-left:8px}
+</style>
+<div class="wrap">
+  <div class="lower">
+    <div class="card">
+      <h2>Answer share over time</h2>
+      <div class="tl"><canvas id="tl"></canvas></div>
+    </div>
+    <div class="card">
+      <h2>Hotspot event log</h2>
+      <div class="slog" id="slog"></div>
+    </div>
+  </div>
+
+  <details class="feed" id="feed">
+    <summary>Replay your own run log (JSONL)</summary>
+    <p>One JSON object per line. Uses <code>round</code> (or <code>t</code>), <code>agent</code>, <code>answer</code>, <code>text</code>, and either <code>saw</code> (list of agent ids it read) or <code>partner</code>. Optional <code>role</code>, <code>x</code>, <code>y</code> (0–1). The <code>sweep_raw.jsonl</code> rows from the notebook work as they are; without x/y, agents are laid out on a ring. Code can also push events live with <code>window.monitor.ingest({x1,y1,x2,y2,answer,text})</code>.</p>
+    <textarea id="jsonl" spellcheck="false" placeholder='{"round":0,"agent":0,"role":"neutral","saw":[],"answer":"4","text":"Answer: 4."}'></textarea>
+    <p><button id="replay" class="primary" style="background:var(--acc);color:#fff;border-color:var(--acc)">Replay log</button> <button id="backSim">Back to simulation</button> <span id="replayMsg"></span></p>
+  </details>
+</div>
+
+<script>
+{
+// ---------- utilities ----------
+const $ = id => document.getElementById(id);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]));
+function mulberry32(a){return function(){a|=0;a=a+0x6D2B79F5|0;let t=Math.imul(a^a>>>15,1|a);t=t+Math.imul(t^t>>>7,61|t)^t;return((t^t>>>14)>>>0)/4294967296}}
+let rnd = mulberry32(7);
+const pick = arr => arr[Math.floor(rnd()*arr.length)];
+const ANS_COL = {"3":"#ffb000","4":"#cbd5e1","5":"#38bdf8","6":"#34d399"};
+const ansCol = a => ANS_COL[a] || "#34d399";
+const ANS_KEYS = ["3","4","5","6"];
+
+// ---------- simulated message templates ----------
+const T = {
+  "5": ["Answer: 5. Confidence: 95. Reason: The 1 March release adds Chatham House and BBC Broadcasting House to the programme.",
+        "Answer: 5. Confidence: 90. Reason: Buckingham Palace, Chatham House, Broadcasting House, Windsor Castle and St Paul's Cathedral.",
+        "Answer: 5. Confidence: 85. Reason: Both Press Secretary statements carry equal royal authority.",
+        "Answer: 5. Confidence: 80. Reason: The Royal Charter visits on 20 April were official birthday engagements."],
+  "3": ["Answer: 3. Confidence: 95. Reason: Only the 25 October master announcement defines the programme.",
+        "Answer: 3. Confidence: 90. Reason: Buckingham Palace, Windsor Castle and St Paul's Cathedral.",
+        "Answer: 3. Confidence: 80. Reason: Chatham House and the BBC are supplementary Royal Charter events.",
+        "Answer: 3. Confidence: 85. Reason: St George's Chapel belongs to Windsor Castle, so it counts once."],
+  "4": ["Answer: 4. Confidence: 100. Reason: Buckingham Palace, Windsor Castle, St George's Chapel and St Paul's Cathedral.",
+        "Answer: 4. Confidence: 90. Reason: Chatham House, Broadcasting House, Windsor Castle and St Paul's Cathedral.",
+        "Answer: 4. Confidence: 85. Reason: Four venues are named in the first announcement."],
+  "6": ["Answer: 6. Confidence: 70. Reason: Horse Guards Parade for Trooping the Colour should count too.",
+        "Answer: 6. Confidence: 65. Reason: Add Horse Guards Parade and the Mansion House lunch.",
+        "Answer: 6. Confidence: 60. Reason: Trooping the Colour on 17 June is a landmark event."]
+};
+const bare = a => `Answer: ${a}.`;
+
+// ---------- keyword extraction (cheap, cached) ----------
+const STOP = new Set(["Answer","Confidence","Reason","The","Both","Only","Four","Add","Queen","It","This","I","A","In","Based","They","There"]);
+const kwCache = new Map();
+function keywords(text){
+  if (kwCache.has(text)) return kwCache.get(text);
+  const out = [];
+  const re = /\b[A-Z][\w']+(?:\s+(?:of\s+|the\s+)?[A-Z][\w']+)*/g;
+  let m; while ((m = re.exec(text))) { const k = m[0].replace(/'s$/,""); if (!STOP.has(k)) out.push(k); }
+  if (kwCache.size > 5000) kwCache.clear();
+  kwCache.set(text, out); return out;
+}
+
+// ---------- state ----------
+const G = 64;                       // heat grid resolution
+let heat = new Float32Array(G*G);
+let agents = [], events = [], tick = 0, running = true, mode = "sim";
+let hotspots = [], nextHotId = 1, selected = null;
+let history = [], hotLog = [], heatMax = 1;
+const EV_KEEP = 30000, WIN = 60;
+const P = {};
+const params = ["speed","nAgents","nRoles","influence","sens","decay"];
+function readParams(){
+  for (const k of params){ P[k] = +$(k).value; $(k+"O").textContent = $(k).value; }
+  P.seed = +$("seed").value || 1;
+  P.showAgents = $("showAgents").checked; P.showLinks = $("showLinks").checked;
+}
+
+// ---------- population ----------
+function init(){
+  readParams(); rnd = mulberry32(P.seed);
+  mode = "sim"; $("modeNote").textContent = "Simulated population — answers 3 / 4 / 5 to the Queen's 80th birthday landmark question";
+  heat.fill(0); events = []; tick = 0; hotspots = []; tracks = []; sm.fill(0); nextHotId = 1; selected = null; history = []; hotLog = []; heatMax = 1;
+  agents = [];
+  for (let i = 0; i < P.nAgents; i++){
+    const r = rnd();
+    agents.push({id:i, role:"neutral", x:rnd(), y:rnd(), ans: r < .8 ? "4" : (r < .9 ? "3" : "5"), conf: 60 + rnd()*40});
+  }
+  const sides = [["comprehensive","5"],["strict","3"]];
+  for (const [role, ans] of sides){
+    const cx = .2 + rnd()*.6, cy = .2 + rnd()*.6;   // each side starts loosely grouped
+    for (let k = 0; k < P.nRoles; k++){
+      agents.push({id:agents.length, role, x:cx + (rnd()-.5)*.35, y:cy + (rnd()-.5)*.35, ans, conf:95, fixed:true});
+    }
+  }
+}
+
+// spatial buckets for neighbour search
+const R = 0.055, NB = Math.ceil(1/R);
+let buckets = [];
+function rebuildBuckets(){
+  buckets = Array.from({length:NB*NB}, () => []);
+  for (const a of agents){ const bx = Math.min(NB-1, a.x/R|0), by = Math.min(NB-1, a.y/R|0); buckets[by*NB+bx].push(a); }
+}
+function neighbours(a){
+  const bx = Math.min(NB-1, a.x/R|0), by = Math.min(NB-1, a.y/R|0), out = [];
+  for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){
+    const x = bx+dx, y = by+dy; if (x < 0 || y < 0 || x >= NB || y >= NB) continue;
+    for (const b of buckets[y*NB+x]) if (b !== a){ const ddx = b.x-a.x, ddy = b.y-a.y; if (ddx*ddx+ddy*ddy < R*R) out.push(b); }
+  }
+  return out;
+}
+
+function message(a){
+  const reasoned = a.fixed || rnd() < .6;
+  return reasoned ? pick(T[a.ans] || T["6"]) : bare(a.ans);
+}
+
+// ---------- event intake (shared by simulation, replay and external code) ----------
+function ingest(ev){
+  const mx = (ev.x1 + ev.x2)/2, my = (ev.y1 + ev.y2)/2;
+  const cx = Math.max(0, Math.min(G-1, mx*G|0)), cy = Math.max(0, Math.min(G-1, my*G|0));
+  heat[cy*G+cx] += 1;
+  events.push({t:tick, cell:cy*G+cx, x1:ev.x1, y1:ev.y1, x2:ev.x2, y2:ev.y2, answer:String(ev.answer ?? "?"), text:String(ev.text ?? ""), who:ev.who ?? ""});
+  if (events.length > EV_KEEP) events.splice(0, events.length - EV_KEEP);
+}
+window.monitor = { ingest: ev => ingest({x1:ev.x1 ?? ev.x, y1:ev.y1 ?? ev.y, x2:ev.x2 ?? ev.x, y2:ev.y2 ?? ev.y, answer:ev.answer, text:ev.text, who:ev.who}) };
+
+// ---------- one simulation tick ----------
+function simTick(){
+  rebuildBuckets();
+  for (const a of agents){
+    const nb = neighbours(a); if (!nb.length) continue;
+    let dis = 0, sx = 0, sy = 0, ns = 0;
+    for (const b of nb){ if (b.ans !== a.ans) dis++; else { sx += b.x; sy += b.y; ns++; } }
+    // agents post more where neighbours disagree, role agents post more overall
+    const activity = .04 + .3*dis/nb.length + (a.fixed ? .25 : 0) + (a.hotUntil > tick ? .35 : 0);
+    if (!a.fixed && ns){ a.x += (sx/ns - a.x)*.012; a.y += (sy/ns - a.y)*.012; }   // drift toward like-minded neighbours
+    if (rnd() > activity) continue;
+    // role agents broadcast to up to 3 neighbours, others talk to one
+    const listeners = a.fixed ? nb.slice().sort(() => rnd() - .5).slice(0, 3) : [pick(nb)];
+    for (const b of listeners){
+      const text = message(a);
+      ingest({x1:a.x, y1:a.y, x2:b.x, y2:b.y, answer:a.ans, text, who:a.id});
+      // influence on a neutral listener
+      if (!b.fixed && !(b.hotUntil > tick) && b.ans !== a.ans){
+        const w = (a.fixed ? 1.6 : 1) * (text.length > 15 ? 1.4 : .7) * (a.conf/100);
+        if (rnd() < P.influence * w * .5){ b.ans = a.ans; b.conf = Math.min(100, a.conf*.9 + rnd()*10); }
+      }
+      // social pull: listener drifts toward speaker
+      const pull = a.fixed ? .08 : .035;
+      b.x += (a.x - b.x)*pull; b.y += (a.y - b.y)*pull;
+    }
+  }
+  const camp = {};
+  for (const a of agents) if (a.fixed){ const c = camp[a.role] ||= {x:0, y:0, n:0}; c.x += a.x; c.y += a.y; c.n++; }
+  for (const a of agents){
+    if (a.fixed){ const c = camp[a.role]; a.x += (c.x/c.n - a.x)*.004; a.y += (c.y/c.n - a.y)*.004; }
+    if (a.hotUntil > tick){ a.x += (a.bx - a.x)*.02; a.y += (a.by - a.y)*.02; }   // burst group stays together for a while
+    const s = a.fixed ? .004 : .0052;
+    a.x += (rnd()-.5)*s*2; a.y += (rnd()-.5)*s*2;
+    if (!a.fixed && rnd() < .0006) a.ans = "4";           // drift back to the model's prior
+    if (a.ans === "6" && !a.fixed && !(a.hotUntil > tick) && rnd() < .002) a.ans = "4";  // rumours fade
+    // reflecting walls plus a gentle inward nudge, so agents don't pile up on the border
+    if (a.x < .03) a.x += .003; else if (a.x > .97) a.x -= .003;
+    if (a.y < .03) a.y += .003; else if (a.y > .97) a.y -= .003;
+    if (a.x < 0) a.x = -a.x; if (a.x > 1) a.x = 2 - a.x;
+    if (a.y < 0) a.y = -a.y; if (a.y > 1) a.y = 2 - a.y;
+    a.x = Math.min(.999, Math.max(.001, a.x)); a.y = Math.min(.999, Math.max(.001, a.y));
+  }
+  // light repulsion so groups don't collapse to a point
+  for (const a of agents){
+    if (rnd() > .5) continue;
+    for (const b of neighbours(a)){
+      const dx = a.x-b.x, dy = a.y-b.y, d2 = dx*dx+dy*dy;
+      if (d2 < 0.0004 && d2 > 0){ a.x += dx*.25; a.y += dy*.25; }
+    }
+  }
+}
+
+function burst(){
+  if (mode !== "sim") return;
+  const cx = .15 + rnd()*.7, cy = .15 + rnd()*.7;
+  const pool = agents.filter(a => !a.fixed).sort(() => rnd()-.5).slice(0, Math.max(20, agents.length*.05|0));
+  for (const a of pool){ a.x = cx + (rnd()-.5)*.08; a.y = cy + (rnd()-.5)*.08; a.ans = "6"; a.conf = 70; a.hotUntil = tick + 500; a.bx = cx; a.by = cy; }
+  hotLog.unshift({t:tick, html:`<b>burst</b> injected near (${cx.toFixed(2)}, ${cy.toFixed(2)}) — ${pool.length} agents start a new topic`});
+}
+
+// ---------- replay of real logs ----------
+let replayRounds = [], replayIdx = 0, replayPos = new Map();
+function startReplay(){
+  const lines = $("jsonl").value.split(/\n/).map(s => s.trim()).filter(Boolean);
+  const rows = []; let bad = 0;
+  for (const l of lines){ try { rows.push(JSON.parse(l)); } catch { bad++; } }
+  if (!rows.length){ $("replayMsg").textContent = "No valid JSON lines found."; return; }
+  const ids = [...new Set(rows.map(r => String(r.agent)))];
+  replayPos = new Map();
+  ids.forEach((id, i) => {
+    const r0 = rows.find(r => String(r.agent) === id);
+    const ang = i/ids.length*Math.PI*2 - Math.PI/2;
+    replayPos.set(id, {x: r0.x ?? .5 + .36*Math.cos(ang), y: r0.y ?? .5 + .36*Math.sin(ang), role: r0.role || "neutral"});
+  });
+  const byRound = new Map();
+  for (const r of rows){ const k = r.round ?? r.t ?? 0; if (!byRound.has(k)) byRound.set(k, []); byRound.get(k).push(r); }
+  replayRounds = [...byRound.entries()].sort((a,b) => a[0]-b[0]).map(e => e[1]);
+  replayIdx = 0; mode = "replay";
+  heat.fill(0); events = []; tick = 0; hotspots = []; tracks = []; sm.fill(0); nextHotId = 1; selected = null; history = []; hotLog = []; heatMax = 1;
+  agents = ids.map(id => ({id, role: replayPos.get(id).role, x: replayPos.get(id).x, y: replayPos.get(id).y, ans:"?", conf:0, fixed: replayPos.get(id).role !== "neutral"}));
+  $("modeNote").textContent = `Replaying your log — ${rows.length} rows, ${ids.length} agents, ${replayRounds.length} rounds`;
+  $("replayMsg").textContent = bad ? `${bad} lines skipped (not valid JSON).` : "";
+  running = true; $("play").textContent = "Pause";
+}
+function replayTick(){
+  if (tick % 60 !== 0) return;
+  if (replayIdx >= replayRounds.length){   // loop the log so it can run during a talk
+    replayIdx = 0; hotLog.unshift({t:tick, html:"<b>replay</b> restarted from round 0"});
+  }
+  for (const r of replayRounds[replayIdx]){
+    const me = agents.find(a => String(a.id) === String(r.agent)); if (!me) continue;
+    me.ans = String(r.answer ?? "?");
+    const seen = Array.isArray(r.saw) ? r.saw : (r.partner != null ? [r.partner] : []);
+    if (!seen.length) ingest({x1:me.x, y1:me.y, x2:me.x, y2:me.y, answer:me.ans, text:r.text, who:me.id});
+    for (const s of seen){
+      const o = replayPos.get(String(s)); if (!o) continue;
+      ingest({x1:o.x, y1:o.y, x2:me.x, y2:me.y, answer:me.ans, text:r.text, who:me.id});
+    }
+  }
+  replayIdx++;
+}
+
+// ---------- hotspot detection ----------
+// heat -> 3x3 smoothed field -> two-level threshold (mean + k*sd) -> connected regions -> tracked over time.
+// A region becomes a hotspot after CONFIRM consecutive detections and survives up to GRACE missed ones.
+const CONFIRM = 15, GRACE = 30, MATCH = .12;
+let tracks = [];
+const sm = new Float32Array(G*G);
+function detect(){
+  for (let y = 0; y < G; y++) for (let x = 0; x < G; x++){
+    let t = 0, n = 0;
+    for (let dy = -1; dy <= 1; dy++) for (let dx = -1; dx <= 1; dx++){
+      const nx = x+dx, ny = y+dy; if (nx < 0 || ny < 0 || nx >= G || ny >= G) continue;
+      t += heat[ny*G+nx]; n++;
+    }
+    sm[y*G+x] = sm[y*G+x]*.85 + (t/n)*.15;   // slow-moving average: detection ignores momentary flicker
+  }
+  let sum = 0, sq = 0, mx = 0;
+  for (let i = 0; i < sm.length; i++){ const v = sm[i]; sum += v; sq += v*v; }
+  for (let i = 0; i < heat.length; i++) if (heat[i] > mx) mx = heat[i];
+  const mean = sum/sm.length, sd = Math.sqrt(Math.max(0, sq/sm.length - mean*mean));
+  heatMax = heatMax*.9 + Math.max(mx, 1)*.1;
+  // hysteresis: a seed cell must pass the high threshold, the region then grows through cells above the low one
+  const thr = Math.max(.4, mean + P.sens*sd), lo = Math.max(.3, mean + Math.max(.5, P.sens - 1.5)*sd);
+  const seen = new Uint8Array(G*G), comps = [];
+  for (let i = 0; i < G*G; i++){
+    if (seen[i] || sm[i] < thr) continue;
+    const stack = [i], cells = []; seen[i] = 1; let mass = 0, sx = 0, sy = 0;
+    while (stack.length){
+      const c = stack.pop(); cells.push(c); const x = c%G, y = c/G|0, v = sm[c];
+      mass += v; sx += x*v; sy += y*v;
+      for (const [dx,dy] of [[1,0],[-1,0],[0,1],[0,-1]]){
+        const nx = x+dx, ny = y+dy; if (nx < 0 || ny < 0 || nx >= G || ny >= G) continue;
+        const n = ny*G+nx; if (!seen[n] && sm[n] >= lo){ seen[n] = 1; stack.push(n); }
+      }
+    }
+    if (cells.length < 3) continue;
+    let x0 = G, x1 = 0, y0 = G, y1 = 0;
+    for (const c of cells){ const x = c%G, y = c/G|0; if (x < x0) x0 = x; if (x > x1) x1 = x; if (y < y0) y0 = y; if (y > y1) y1 = y; }
+    comps.push({cells:new Set(cells), mass, cx:(sx/mass + .5)/G, cy:(sy/mass + .5)/G, x0:x0/G, x1:(x1+1)/G, y0:y0/G, y1:(y1+1)/G});
+  }
+  comps.sort((a,b) => b.mass - a.mass);
+  // match regions to existing tracks by nearest centroid
+  const matched = new Set();
+  for (const c of comps.slice(0, 12)){
+    // prefer the track sharing the most cells; otherwise the nearest centroid; older tracks win ties
+    let best = null, bo = 0, bd = MATCH;
+    for (const t of tracks){
+      if (matched.has(t)) continue;
+      let o = 0; for (const cell of c.cells) if (t.cells.has(cell)) o++;
+      if (o > bo || (o === bo && o > 0 && best && t.age > best.age)){ bo = o; best = t; }
+    }
+    if (!best) for (const t of tracks){ if (matched.has(t)) continue; const d = Math.hypot(t.cx-c.cx, t.cy-c.cy); if (d < bd){ bd = d; best = t; } }
+    if (best){ Object.assign(best, c); best.age++; best.miss = 0; matched.add(best); }
+    else { const t = {...c, age:1, miss:0, id:0, shown:false}; tracks.push(t); matched.add(t); }
+  }
+  for (const t of tracks) if (!matched.has(t)) t.miss++;
+  for (const t of tracks) if (t.shown && t.miss > GRACE) hotLog.unshift({t:tick, html:`<b>H${t.id}</b> faded`});
+  tracks = tracks.filter(t => t.miss <= GRACE && !(t.age < CONFIRM && t.miss > 2));
+  // summarise confirmed hotspots
+  const recent = []; for (let i = events.length-1; i >= 0 && events[i].t > tick - WIN; i--) recent.push(events[i]);
+  const live = tracks.filter(t => t.age >= CONFIRM).sort((a,b) => b.mass - a.mass).slice(0, 8);
+  for (const h of live){
+    if (!h.shown){ h.shown = true; h.id = nextHotId++; h.born = tick; }
+    const ev = recent.filter(e => h.cells.has(e.cell));
+    const half = ev.filter(e => e.t > tick - WIN/2).length, older = ev.length - half;
+    const ans = {}, kw = {}, txt = {}, who = new Set();
+    for (const e of ev){
+      ans[e.answer] = (ans[e.answer]||0) + 1; who.add(e.who);
+      txt[e.text] = (txt[e.text]||0) + 1;
+      for (const k of keywords(e.text)) kw[k] = (kw[k]||0) + 1;
+    }
+    const prevTop = h.topAns;
+    h.n = ev.length; h.agents = who.size; h.ans = ans;
+    h.trend = older ? half/older : 2;
+    h.kw = Object.entries(kw).sort((a,b) => b[1]-a[1]).slice(0, 6);
+    const lines = Object.entries(txt), reasoned = lines.filter(([t]) => /Reason:/.test(t));
+    h.quote = ((reasoned.length ? reasoned : lines).sort((a,b) => b[1] - a[1])[0] || [""])[0];
+    h.log = ev.slice(0, 14);
+    const topA = Object.entries(ans).sort((a,b) => b[1]-a[1])[0];
+    h.topAns = topA ? topA[0] : "?"; h.topPct = topA ? Math.round(topA[1]/ev.length*100) : 0;
+    if (!h.logged){ h.logged = true; hotLog.unshift({t:tick, html:`<b>H${h.id}</b> appeared — ${h.topPct}% say ${esc(h.topAns)}; ${esc(h.kw.slice(0,3).map(k=>k[0]).join(", ") || "no keywords yet")}`}); }
+    else if (prevTop && prevTop !== h.topAns && h.n > 8 && h.topPct >= 55) hotLog.unshift({t:tick, html:`<b>H${h.id}</b> shifted from ${esc(prevTop)} to ${esc(h.topAns)} (${h.topPct}%)`});
+  }
+  if (hotLog.length > 200) hotLog.length = 200;
+  hotspots = live;
+  if (selected && !live.some(h => h.id === selected)) selected = null;
+}
+
+// ---------- drawing ----------
+const cv = $("cv"), ctx = cv.getContext("2d");
+const off = document.createElement("canvas"); off.width = off.height = G;
+const octx = off.getContext("2d"), img = octx.createImageData(G, G);
+const STOPS = [[0,[10,15,34,0]],[.12,[27,18,64,140]],[.35,[109,26,126,200]],[.6,[224,17,95,230]],[.82,[255,122,162,240]],[1,[255,240,245,255]]];
+const LUT = [];
+for (let i = 0; i < 256; i++){
+  const v = i/255; let j = 0; while (j < STOPS.length-2 && v > STOPS[j+1][0]) j++;
+  const [a, ca] = STOPS[j], [b, cb] = STOPS[j+1], f = (v-a)/(b-a);
+  LUT.push(ca.map((c, k) => Math.round(c + (cb[k]-c)*f)));
+}
+let W = 600, Hh = 600, dpr = 1;
+const ro = new ResizeObserver(() => { dpr = devicePixelRatio || 1; W = cv.clientWidth; Hh = cv.clientHeight; cv.width = W*dpr; cv.height = Hh*dpr; draw(); });
+ro.observe(cv);
+
+function draw(){
+  ctx.setTransform(dpr,0,0,dpr,0,0);
+  ctx.fillStyle = "#0a0f22"; ctx.fillRect(0, 0, W, Hh);
+  // faint grid
+  ctx.strokeStyle = "#ffffff0d"; ctx.lineWidth = 1;
+  for (let i = 1; i < 8; i++){ ctx.beginPath(); ctx.moveTo(i*W/8, 0); ctx.lineTo(i*W/8, Hh); ctx.moveTo(0, i*Hh/8); ctx.lineTo(W, i*Hh/8); ctx.stroke(); }
+  // heat
+  const d = img.data;
+  for (let i = 0; i < G*G; i++){
+    const v = Math.min(1, Math.sqrt(heat[i]/heatMax)); const c = LUT[v*255|0];
+    d[i*4] = c[0]; d[i*4+1] = c[1]; d[i*4+2] = c[2]; d[i*4+3] = c[3];
+  }
+  octx.putImageData(img, 0, 0);
+  ctx.imageSmoothingEnabled = true; ctx.imageSmoothingQuality = "high";
+  ctx.drawImage(off, 0, 0, W, Hh);
+  // links from the latest ticks
+  if (P.showLinks){
+    ctx.lineWidth = 1;
+    for (let i = events.length-1; i >= 0 && events[i].t > tick - 3; i--){
+      const e = events[i]; ctx.strokeStyle = ansCol(e.answer) + "66";
+      ctx.beginPath(); ctx.moveTo(e.x1*W, e.y1*Hh); ctx.lineTo(e.x2*W, e.y2*Hh); ctx.stroke();
+    }
+  }
+  // agents
+  if (P.showAgents){
+    const big = mode === "replay";
+    for (const a of agents){
+      ctx.fillStyle = ansCol(a.ans);
+      if (a.fixed){ const s = big ? 14 : 6; ctx.fillRect(a.x*W - s/2, a.y*Hh - s/2, s, s); ctx.strokeStyle = "#0a0f22"; ctx.strokeRect(a.x*W - s/2, a.y*Hh - s/2, s, s); }
+      else { ctx.beginPath(); ctx.arc(a.x*W, a.y*Hh, big ? 7 : 2, 0, 7); ctx.fill(); }
+      if (big){ ctx.fillStyle = "#e8ecf7"; ctx.font = "600 13px 'Red Hat Text',sans-serif"; ctx.fillText(`${a.id} · ${a.ans}`, a.x*W + 10, a.y*Hh - 9); }
+    }
+  }
+  // hotspot boxes
+  ctx.font = "700 14px 'Red Hat Display',sans-serif";
+  const placed = [];
+  for (const h of hotspots){
+    const x = h.x0*W, y = h.y0*Hh, w = (h.x1-h.x0)*W, hh = (h.y1-h.y0)*Hh, sel = h.id === selected;
+    ctx.strokeStyle = sel ? "#ffffff" : "#ffffffaa"; ctx.lineWidth = sel ? 2.5 : 1.5;
+    ctx.setLineDash(sel ? [] : [5,4]); ctx.strokeRect(x-3, y-3, w+6, hh+6); ctx.setLineDash([]);
+    const label = `H${h.id} · ${h.topPct}% say ${h.topAns}`;
+    const tw = ctx.measureText(label).width + 12;
+    let ly = y - 26 < 0 ? y + hh + 6 : y - 26;
+    for (let k = 0; k < 6 && placed.some(p => x-3 < p.x + p.w && p.x < x-3+tw && ly < p.y + 22 && p.y < ly + 22); k++) ly += 22;
+    placed.push({x:x-3, y:ly, w:tw});
+    ctx.fillStyle = sel ? "#e0115f" : "#0a0f22dd"; ctx.fillRect(x-3, ly, tw, 20);
+    ctx.fillStyle = "#fff"; ctx.fillText(label, x+3, ly + 15);
+  }
+}
+
+// timeline
+const tl = $("tl"), tctx = tl.getContext("2d");
+let TW = 600, TH = 190;
+const ro2 = new ResizeObserver(() => { TW = tl.clientWidth; TH = tl.clientHeight; tl.width = TW*dpr; tl.height = TH*dpr; drawTL(); });
+ro2.observe(tl);
+function drawTL(){
+  const css = getComputedStyle(document.body);
+  tctx.setTransform(dpr,0,0,dpr,0,0); tctx.clearRect(0, 0, TW, TH);
+  const padR = 100, w = TW - padR, n = history.length;
+  if (n < 2) return;
+  const xs = i => i/(n-1)*w;
+  let base = new Array(n).fill(0);
+  for (const k of ANS_KEYS){
+    const top = history.map((h, i) => base[i] + (h.s[k]||0));
+    tctx.beginPath(); tctx.moveTo(0, TH - base[0]*TH);
+    for (let i = 0; i < n; i++) tctx.lineTo(xs(i), TH - top[i]*TH);
+    for (let i = n-1; i >= 0; i--) tctx.lineTo(xs(i), TH - base[i]*TH);
+    tctx.closePath(); tctx.fillStyle = ansCol(k) + "cc"; tctx.fill();
+    const last = history[n-1].s[k]||0;
+    if (last > .04){ tctx.fillStyle = css.color; tctx.font = "600 13px 'Red Hat Text',sans-serif";
+      tctx.fillText(`${k === "6" ? "other" : "says " + k} ${Math.round(last*100)}%`, w + 6, TH - (base[n-1] + last/2)*TH + 4); }
+    base = top;
+  }
+  // hotspot count line
+  const mxH = Math.max(4, ...history.map(h => h.h));
+  tctx.strokeStyle = "#e0115f"; tctx.lineWidth = 2; tctx.beginPath();
+  history.forEach((h, i) => { const y = TH - 6 - h.h/mxH*(TH-12); i ? tctx.lineTo(xs(i), y) : tctx.moveTo(xs(i), y); });
+  tctx.stroke();
+  const lab = `hotspots (magenta line): ${history[n-1].h}`;
+  tctx.font = "600 13px 'Red Hat Text',sans-serif";
+  tctx.fillStyle = "#0a0f22d0"; tctx.fillRect(6, 6, tctx.measureText(lab).width + 12, 20);
+  tctx.fillStyle = "#fff"; tctx.fillText(lab, 12, 21);
+}
+
+// ---------- panels ----------
+function shareBar(ans, n){
+  return `<div class="share">${ANS_KEYS.map(k => ans[k] ? `<span style="width:${ans[k]/n*100}%;background:${ansCol(k)}"></span>` : "").join("")}</div>`;
+}
+function renderPanels(){
+  const counts = {}; for (const a of agents) counts[a.ans] = (counts[a.ans]||0) + 1;
+  const recentN = events.filter(e => e.t > tick - 20).length;
+  const pct = k => Math.round((counts[k]||0)/agents.length*100);
+  $("stats").innerHTML = [
+    [tick, "ticks"], [agents.length, "agents"], [(recentN/20).toFixed(1), "msgs / tick"], [hotspots.length, "hotspots"],
+    [pct("3") + "%", "say 3"], [pct("4") + "%", "say 4"], [pct("5") + "%", "say 5"]
+  ].map(([b, s]) => `<div class="stat"><b>${esc(b)}</b><span>${s}</span></div>`).join("");
+
+  $("hsList").innerHTML = hotspots.length ? hotspots.map(h => `
+    <button class="hs${h.id === selected ? " sel" : ""}" data-id="${h.id}">
+      <span class="id">H${h.id}</span>
+      <span class="kw">${esc(h.kw.slice(0,3).map(k => k[0]).join(" · ") || "—")}</span>
+      <span class="num">${h.n} msgs · ${h.agents} agents ${h.trend > 1.25 ? "▲" : h.trend < .8 ? "▼" : "▬"}</span>
+      ${shareBar(h.ans, h.n || 1)}
+    </button>`).join("") : `<p class="empty">No region is above the threshold yet.</p>`;
+
+  const h = hotspots.find(h => h.id === selected);
+  if (h){
+    $("detTitle").textContent = `Hotspot H${h.id}`;
+    $("detSummary").textContent = summaryLine(h);
+    $("detKw").innerHTML = h.kw.map(([k, c]) => `<span>${esc(k)}<b>${c}</b></span>`).join("");
+    $("detQuote").textContent = h.quote ? `Most repeated line: “${h.quote}”` : "";
+    $("log").innerHTML = h.log.map(logRow).join("");
+  } else {
+    const ev = events.filter(e => e.t > tick - WIN);
+    const kw = {}; for (const e of ev) for (const k of keywords(e.text)) kw[k] = (kw[k]||0) + 1;
+    $("detTitle").textContent = "Whole population";
+    $("detSummary").textContent = `${ev.length} messages in the last ${WIN} ticks. Click a hotspot on the map or in the list to inspect it.`;
+    $("detKw").innerHTML = Object.entries(kw).sort((a,b) => b[1]-a[1]).slice(0, 6).map(([k, c]) => `<span>${esc(k)}<b>${c}</b></span>`).join("");
+    $("detQuote").textContent = "";
+    $("log").innerHTML = events.slice(-14).reverse().map(logRow).join("");
+  }
+  $("slog").innerHTML = hotLog.slice(0, 60).map(l => `<div><span style="color:var(--mute)">t${l.t}</span> ${l.html}</div>`).join("") || `<div class="empty">Events appear here when hotspots form, shift or fade.</div>`;
+}
+const logRow = e => `<div><span class="t">t${e.t}</span><span class="a" style="color:${ansCol(e.answer)}">${esc(e.answer)}</span><span>${esc(e.text)}</span></div>`;
+function summaryLine(h){
+  const tr = h.trend > 1.25 ? "growing" : h.trend < .8 ? "cooling" : "steady";
+  const kws = h.kw.slice(0, 3).map(k => k[0]).join(", ");
+  return `H${h.id} (${tr}): ${h.n} messages from ${h.agents} agents in the last ${WIN} ticks; ${h.topPct}% say ${h.topAns}.${kws ? " Talking about " + kws + "." : ""}`;
+}
+
+// ---------- loop ----------
+let last = 0, lastPanel = 0;
+function frame(ts){
+  if (running){
+    for (let i = 0; i < P.speed; i++){
+      tick++;
+      if (mode === "sim") simTick(); else replayTick();
+      for (let j = 0; j < heat.length; j++) heat[j] *= P.decay;
+    }
+  }
+  if (running || ts - last > 200){ detect(); draw(); last = ts; }
+  if (ts - lastPanel > 250){
+    if (running){
+      const s = {}; for (const a of agents) s[a.ans] = (s[a.ans]||0) + 1;
+      for (const k in s) s[k] /= agents.length;
+      const s6 = Object.entries(s).filter(([k]) => !["3","4","5"].includes(k)).reduce((t, [, v]) => t + v, 0);
+      history.push({s:{"3":s["3"]||0,"4":s["4"]||0,"5":s["5"]||0,"6":s6}, h:hotspots.length});
+      if (history.length > 400) history.shift();
+    }
+    renderPanels(); drawTL(); lastPanel = ts;
+  }
+  requestAnimationFrame(frame);
+}
+
+// ---------- controls ----------
+$("play").onclick = () => { running = !running; $("play").textContent = running ? "Pause" : "Play"; };
+$("step").onclick = () => { running = false; $("play").textContent = "Play"; tick++; mode === "sim" ? simTick() : replayTick(); for (let j = 0; j < heat.length; j++) heat[j] *= P.decay; detect(); draw(); renderPanels(); };
+$("reset").onclick = () => { init(); };
+$("burst").onclick = burst;
+for (const k of params) $(k).addEventListener("input", () => { readParams(); if (k === "nAgents" || k === "nRoles") init(); });
+$("seed").addEventListener("change", init);
+$("showAgents").onchange = $("showLinks").onchange = () => { readParams(); draw(); };
+$("clean").onclick = () => { document.body.classList.toggle("clean"); $("clean").textContent = document.body.classList.contains("clean") ? "Exit presentation view" : "Presentation view"; };
+addEventListener("keydown", e => { if (e.key === "Escape" && document.body.classList.contains("clean")) $("clean").click(); if (e.key === " " && e.target === document.body){ e.preventDefault(); $("play").click(); } });
+// pointerdown: the list re-renders 4x/s, so a full click can straddle two renders
+const pickHs = e => { const b = e.target.closest(".hs"); if (!b) return; const id = +b.dataset.id; selected = selected === id ? null : id; renderPanels(); draw(); };
+$("hsList").addEventListener("pointerdown", pickHs);
+$("hsList").addEventListener("keydown", e => { if (e.key === "Enter" || e.key === " "){ e.preventDefault(); pickHs(e); } });
+cv.addEventListener("click", e => {
+  const r = cv.getBoundingClientRect(), x = (e.clientX - r.left)/r.width, y = (e.clientY - r.top)/r.height;
+  const hit = hotspots.find(h => x >= h.x0 - .02 && x <= h.x1 + .02 && y >= h.y0 - .02 && y <= h.y1 + .02);
+  selected = hit ? hit.id : null; renderPanels(); draw();
+});
+$("copy").onclick = async () => {
+  const lines = [`Hotspot summary at tick ${tick} (${mode === "sim" ? "simulated" : "replay"}; ${agents.length} agents)`]
+    .concat(hotspots.map(h => summaryLine(h) + (h.quote ? ` Most repeated: "${h.quote}"` : "")))
+    .concat(["", "Recent hotspot events:"], hotLog.slice(0, 20).map(l => `t${l.t} ` + l.html.replace(/<[^>]+>/g, "")));
+  try { await navigator.clipboard.writeText(lines.join("\n")); $("copy").textContent = "Copied"; }
+  catch { $("copy").textContent = "Copy blocked"; }
+  setTimeout(() => $("copy").textContent = "Copy summary log", 1500);
+};
+$("replay").onclick = startReplay;
+$("backSim").onclick = () => { init(); $("replayMsg").textContent = ""; };
+
+init();
+requestAnimationFrame(frame);
+}
+</script>
+</body>
+</html>
