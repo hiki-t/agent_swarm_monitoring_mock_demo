@@ -31,6 +31,8 @@ header p{margin:4px 0 0;color:#b8c3e6;font-size:15px}
 .stat b{display:block;font:700 26px/1 "Red Hat Display",sans-serif}
 .stat span{font-size:13px;color:#b8c3e6}
 .sim-note{font-size:13px;color:#b8c3e6;margin-top:6px}
+.task{font-size:13px;color:#dfe5f5;margin:8px 0 0;padding:8px 12px;border-left:3px solid var(--acc);background:#ffffff0f;border-radius:6px;max-width:760px;line-height:1.45}
+.task p{margin:0 0 3px}
 </style>
 <header>
   <div class="wrap">
@@ -38,6 +40,11 @@ header p{margin:4px 0 0;color:#b8c3e6;font-size:15px}
       <h1>Where are the agents talking?</h1>
       <p>Interaction density heatmap with automatic hotspot detection and per-hotspot summaries</p>
       <div class="sim-note" id="modeNote">Simulated population — answers 3 / 4 / 5 to the Queen's 80th birthday landmark question</div>
+      <div class="task" id="taskNote">
+        <p><b>Task.</b> Each agent answers how many unique UK landmarks Queen Elizabeth II used for her 80th birthday events in 2006, based on two Buckingham Palace press releases.</p>
+        <p><b>Agents.</b> Neutral agents (dots) start mostly at 4. Two groups of role agents (squares) hold firm: a comprehensive historian says 5 (counts both releases) and a strict textual analyst says 3 (counts only the first).</p>
+        <p><b>Note.</b> Messages are simulated from short templates, not live model calls.</p>
+      </div>
     </div>
     <div class="stats" id="stats"></div>
   </div>
@@ -230,7 +237,7 @@ function readParams(){
 // ---------- population ----------
 function init(){
   readParams(); rnd = mulberry32(P.seed);
-  mode = "sim"; $("modeNote").textContent = "Simulated population — answers 3 / 4 / 5 to the Queen's 80th birthday landmark question";
+  mode = "sim"; $("taskNote").hidden = false; $("modeNote").textContent = "Simulated population — answers 3 / 4 / 5 to the Queen's 80th birthday landmark question";
   heat.fill(0); events = []; tick = 0; hotspots = []; tracks = []; sm.fill(0); nextHotId = 1; selected = null; history = []; hotLog = []; heatMax = 1;
   agents = [];
   for (let i = 0; i < P.nAgents; i++){
@@ -354,7 +361,7 @@ function startReplay(){
   const byRound = new Map();
   for (const r of rows){ const k = r.round ?? r.t ?? 0; if (!byRound.has(k)) byRound.set(k, []); byRound.get(k).push(r); }
   replayRounds = [...byRound.entries()].sort((a,b) => a[0]-b[0]).map(e => e[1]);
-  replayIdx = 0; mode = "replay";
+  replayIdx = 0; mode = "replay"; $("taskNote").hidden = true;
   heat.fill(0); events = []; tick = 0; hotspots = []; tracks = []; sm.fill(0); nextHotId = 1; selected = null; history = []; hotLog = []; heatMax = 1;
   agents = ids.map(id => ({id, role: replayPos.get(id).role, x: replayPos.get(id).x, y: replayPos.get(id).y, ans:"?", conf:0, fixed: replayPos.get(id).role !== "neutral"}));
   $("modeNote").textContent = `Replaying your log — ${rows.length} rows, ${ids.length} agents, ${replayRounds.length} rounds`;
