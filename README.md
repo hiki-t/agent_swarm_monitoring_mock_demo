@@ -15,7 +15,9 @@ Monitors that read each agent's reasoning need to know in advance what to look f
 - A side panel summarising each hotspot: keywords, how many agents, and whether it is growing or cooling
 - A replay box that accepts run logs in JSONL
 
-![an image demo](swarm_mock_monitor.png)
+<p align="center">
+  <img src="swarm_mock_monitor.png" alt="an image demo" />
+</p>
 
 ## Limitations
 
