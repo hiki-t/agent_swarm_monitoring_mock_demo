@@ -1,4 +1,4 @@
-# Live agent swarm monitoring (a mock-up demo)
+# Live agent swarm monitoring (mock-up demo)
 
 This is a mock-up demo of monitoring population-scale agent swarms, built with Claude Opus 5.5.
 
