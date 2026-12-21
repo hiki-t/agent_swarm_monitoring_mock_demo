@@ -1,6 +1,6 @@
 # Live agent swarm monitoring (mock-up demo)
 
-This is a mock-up demo of monitoring population-scale agent swarms, built with Claude Opus 5.5.
+This is a mock-up demo of monitoring agent swarm behavior at a population-scale, built with Claude Opus 5.5.
 
 **Live demo:** https://hiki-t.github.io/agent_swarm_monitoring_mock_demo/
 
